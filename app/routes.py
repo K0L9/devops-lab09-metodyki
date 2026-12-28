@@ -1,6 +1,8 @@
 """Endpointy REST API."""
 import socket
 
+import redis  # zapomniano dopisać do requirements.txt
+
 from flask import Blueprint, current_app, jsonify, request
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 
