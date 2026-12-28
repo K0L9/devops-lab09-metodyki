@@ -1,0 +1,11 @@
+---
+app_env: development
+db_name: notes_dev
+app_threads: 2
+db_host: 10.88.9.20
+db_user: notes
+# hasło leży na maszynie sterującej, poza repozytorium (tworzy je servers.sh)
+db_password: "{{ lookup('ansible.builtin.file', '~/.lab09_db_password') }}"
+app_port: 5000
+app_root: /opt/notes-app
+keep_releases: 3

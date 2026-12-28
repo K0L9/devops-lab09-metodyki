@@ -1,0 +1,7 @@
+# ssh -F ssh_config manual1
+Host manual1
+    HostName 10.88.9.5
+Host *
+    User ansible
+    IdentityFile ~/.ssh/lab08_ed25519
+    UserKnownHostsFile ~/.ssh/known_hosts_lab09

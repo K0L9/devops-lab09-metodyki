@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+upstream notes_app {
+{% for host in groups['web'] %}
+    server {{ hostvars[host].ansible_host }}:{{ app_port }} max_fails=1 fail_timeout=5s{{ ' down' if host == drained else '' }};
+{% endfor %}
+}
+server {
+    listen 80;
+    location / {
+        proxy_pass http://notes_app;
+        proxy_set_header Host $host;
+        proxy_connect_timeout 2s;
+        # gdy serwer nie odpowiada, zapytanie trafia do następnego
+        proxy_next_upstream error timeout;
+    }
+}

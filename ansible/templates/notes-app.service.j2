@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=notes-app ({{ app_env }})
+After=network-online.target
+
+[Service]
+User=notes
+WorkingDirectory={{ app_root }}/current
+EnvironmentFile=/etc/notes-app.env
+ExecStart={{ app_root }}/current/venv/bin/python -m gunicorn --bind 0.0.0.0:{{ app_port }} --workers 1 --threads {{ app_threads }} "app:create_app()"
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

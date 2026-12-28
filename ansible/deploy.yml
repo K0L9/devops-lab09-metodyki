@@ -1,0 +1,90 @@
+---
+# Wdrożenie i aktualizacja (ta sama komenda):
+#   ansible-playbook -i inventories/prod deploy.yml -e version=1.1.0
+# Układ na serwerze: /opt/notes-app/releases/<wersja>/  +  symlink /opt/notes-app/current
+- name: Przygotuj wydanie (równolegle, działająca wersja nietknięta)
+  hosts: web
+  tasks:
+    - name: Sprawdź parametr version
+      ansible.builtin.assert:
+        that: version is defined
+        fail_msg: "Podaj wersję: -e version=1.1.0"
+      run_once: true  # noqa: run-once[task]
+
+    - name: Utwórz katalog wydania
+      ansible.builtin.file:
+        path: "{{ app_root }}/releases/{{ version }}"
+        state: directory
+        mode: "0755"
+
+    - name: Rozpakuj paczkę wydania
+      ansible.builtin.unarchive:
+        src: "../dist/notes-app-{{ version }}.tar.gz"
+        dest: "{{ app_root }}/releases/{{ version }}"
+        owner: root
+        group: root
+
+    - name: Zainstaluj zależności wydania
+      ansible.builtin.pip:
+        requirements: "{{ app_root }}/releases/{{ version }}/requirements.txt"
+        virtualenv: "{{ app_root }}/releases/{{ version }}/venv"
+        virtualenv_command: python3 -m venv
+
+- name: Rolling update – po jednym serwerze
+  hosts: web
+  serial: 1
+  any_errors_fatal: true        # błąd na jednym serwerze zatrzymuje wdrożenie na następnych
+  tasks:
+    - name: Zapamiętaj działającą wersję
+      ansible.builtin.command: readlink {{ app_root }}/current
+      register: previous
+      changed_when: false
+      failed_when: false
+
+    - name: Wdróż nową wersję
+      when: previous.stdout != app_root ~ '/releases/' ~ version
+      block:
+        - name: Wyłącz serwer z ruchu
+          ansible.builtin.include_tasks: tasks/lb.yml
+          vars:
+            drained: "{{ inventory_hostname }}"
+
+        - name: Przełącz na nową wersję
+          ansible.builtin.include_tasks: tasks/activate.yml
+          vars:
+            release: "{{ app_root }}/releases/{{ version }}"
+
+        - name: Przywróć serwer do ruchu
+          ansible.builtin.include_tasks: tasks/lb.yml
+          vars:
+            drained: ""
+
+      rescue:
+        - name: "ROLLBACK: wróć do poprzedniej wersji"
+          ansible.builtin.include_tasks: tasks/activate.yml
+          vars:
+            release: "{{ previous.stdout }}"
+          when: previous.stdout | length > 0
+
+        - name: "ROLLBACK: przywróć serwer do ruchu"
+          ansible.builtin.include_tasks: tasks/lb.yml
+          vars:
+            drained: ""
+          when: previous.stdout | length > 0
+
+        - name: Przerwij wdrożenie
+          ansible.builtin.fail:
+            msg: "Wersja {{ version }} nie działa na {{ inventory_hostname }}. Przywrócono: {{ previous.stdout | basename | default('brak', true) }}"
+
+- name: Sprzątanie
+  hosts: web
+  tasks:
+    - name: Usuń najstarsze wydania
+      ansible.builtin.shell: |
+        set -o pipefail
+        ls -1dt {{ app_root }}/releases/*/ | grep -vF "$(readlink {{ app_root }}/current)/" \
+          | tail -n +{{ keep_releases }} | xargs -r rm -rfv | grep -c "^removed directory" || true
+      args:
+        executable: /bin/bash
+      register: cleanup
+      changed_when: cleanup.stdout | int > 0

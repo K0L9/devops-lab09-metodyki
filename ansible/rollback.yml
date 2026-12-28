@@ -1,0 +1,28 @@
+---
+# Ręczny powrót do wskazanego, wcześniej wdrożonego wydania:
+#   ansible-playbook -i inventories/prod rollback.yml -e version=1.0.0
+- name: Rollback po jednym serwerze
+  hosts: web
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Sprawdź, czy wydanie jest na serwerze
+      ansible.builtin.stat:
+        path: "{{ app_root }}/releases/{{ version }}/venv"
+      register: release_dir
+      failed_when: not release_dir.stat.exists
+
+    - name: Wyłącz serwer z ruchu
+      ansible.builtin.include_tasks: tasks/lb.yml
+      vars:
+        drained: "{{ inventory_hostname }}"
+
+    - name: Przełącz wersję
+      ansible.builtin.include_tasks: tasks/activate.yml
+      vars:
+        release: "{{ app_root }}/releases/{{ version }}"
+
+    - name: Przywróć serwer do ruchu
+      ansible.builtin.include_tasks: tasks/lb.yml
+      vars:
+        drained: ""

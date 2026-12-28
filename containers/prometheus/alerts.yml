@@ -1,0 +1,13 @@
+groups:
+  - name: notes-app
+    rules:
+      - alert: AplikacjaNieOdpowiada
+        expr: up == 0
+        for: 6s
+        annotations: {summary: "Środowisko {{ $labels.color }} nie odpowiada"}
+      - alert: DuzoBledow5xx
+        expr: >
+          sum by (color) (rate(app_requests_total{status=~"5.."}[15s]))
+          / sum by (color) (rate(app_requests_total[15s])) > 0.05
+        for: 4s
+        annotations: {summary: "Ponad 5% błędów w środowisku {{ $labels.color }}"}

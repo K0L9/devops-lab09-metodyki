@@ -1,0 +1,21 @@
+---
+# Przełączenie symlinku + restart + test. Wymaga zmiennej "release" (pełna ścieżka).
+- name: Przestaw symlink current
+  ansible.builtin.file:
+    src: "{{ release }}"
+    dest: "{{ app_root }}/current"
+    state: link
+
+- name: Zrestartuj usługę
+  ansible.builtin.systemd_service:
+    name: notes-app
+    state: restarted
+
+- name: Test – /health i /api/notes muszą zwrócić 200
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ app_port }}{{ item }}"
+  loop: [/health, /api/notes]
+  register: probe
+  until: probe.status == 200
+  retries: 8
+  delay: 1

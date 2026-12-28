@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: notes-app
+    dns_sd_configs:                    # wykrywa tylko te kolory, które działają
+      - names: [app-blue]
+        type: A
+        port: 5000
+        refresh_interval: 2s
+    relabel_configs: [{target_label: color, replacement: blue}]
+  - job_name: notes-app-green
+    dns_sd_configs:
+      - names: [app-green]
+        type: A
+        port: 5000
+        refresh_interval: 2s
+    relabel_configs: [{target_label: color, replacement: green}]

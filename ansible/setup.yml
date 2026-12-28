@@ -1,0 +1,86 @@
+---
+# Jednorazowe przygotowanie serwerów: ansible-playbook -i inventories/prod setup.yml
+- name: Serwery aplikacji
+  hosts: web
+  tasks:
+    - name: Zainstaluj Pythona i curl
+      ansible.builtin.apt:
+        name: [python3-venv, python3-packaging, curl]   # packaging wymaga moduł pip
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Utwórz użytkownika aplikacji
+      ansible.builtin.user:
+        name: notes
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Utwórz katalog wydań
+      ansible.builtin.file:
+        path: "{{ app_root }}/releases"
+        state: directory
+        mode: "0755"
+
+    - name: Wgraj konfigurację środowiska
+      ansible.builtin.template:
+        src: notes-app.env.j2
+        dest: /etc/notes-app.env
+        owner: root
+        group: notes
+        mode: "0640"
+      diff: false
+      notify: Zrestartuj aplikację
+
+    - name: Wgraj usługę systemd
+      ansible.builtin.template:
+        src: notes-app.service.j2
+        dest: /etc/systemd/system/notes-app.service
+        mode: "0644"
+      notify: Zrestartuj aplikację
+
+    - name: Włącz usługę przy starcie systemu (wystartuje po pierwszym wdrożeniu)
+      ansible.builtin.systemd_service:
+        name: notes-app
+        enabled: true
+        daemon_reload: true
+
+  handlers:
+    - name: Zrestartuj aplikację
+      ansible.builtin.command: systemctl try-restart notes-app  # noqa: command-instead-of-module
+      changed_when: true
+
+- name: Load balancer
+  hosts: lb
+  tasks:
+    - name: Zainstaluj nginx
+      ansible.builtin.apt:
+        name: nginx-light
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Usuń domyślną stronę
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Wgraj konfigurację load balancera
+      ansible.builtin.template:
+        src: lb.conf.j2
+        dest: /etc/nginx/conf.d/notes-app.conf
+        mode: "0644"
+      vars:
+        drained: ""
+      notify: Przeładuj nginx
+
+    - name: Uruchom nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Przeładuj nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
