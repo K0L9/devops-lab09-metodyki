@@ -1,0 +1,15 @@
+# sekrety i stan lokalny
+.env
+containers/state.json
+containers/gateway/split.conf
+# artefakty
+dist/
+results/
+__pycache__/
+*.pyc
+.ansible/
+.pytest_cache/
+*.aux
+*.log
+*.out
+*.toc
