@@ -277,18 +277,6 @@ zatrzymuje promocję: wersja 1.3.0 nie wyszła poza DEV.
 
 \shot[0.55]{lab09_19_github.png}{Repozytorium projektu na GitHub}
 
-\section{Napotkane problemy i rozwiązania}
-\begin{itemize}
-  \item \textbf{Moduł \texttt{pip} w Ansible zgłaszał brak biblioteki \texttt{packaging}.} Jest potrzebna na serwerze
-        docelowym. W Lab8 instalowała się przy okazji z \texttt{python3-pip}, tu dodałem pakiet \texttt{python3-packaging}
-        do \texttt{setup.yml}.
-  \item \textbf{Rollback Blue-Green trwał 9,9 s zamiast chwili.} Opcja \texttt{-{}-no-deps} zmieniała konfigurację widzianą
-        przez Compose, więc działający kontener był tworzony od nowa. Po jej usunięciu powrót trwa 2,8 s.
-  \item \textbf{Wadliwa wersja jako cel rollbacku.} Po nieudanym wdrożeniu skrypt pamiętał ją jako „poprzednią”,
-        więc ręczny rollback mógłby ją przywrócić. Teraz jest usuwana ze stanu.
-  \item \textbf{Liczniki Prometheusa przy wielu procesach.} Każdy proces \texttt{gunicorn} ma własne liczniki, więc odczyty
-        by skakały. Aplikacja działa w jednym procesie z ośmioma wątkami.
-\end{itemize}
 
 \section{Wnioski}
 \begin{itemize}
