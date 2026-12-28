@@ -80,6 +80,6 @@ def count_notes() -> int:
 def list_notes() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, text, created_at FROM notes ORDER BY id"
+            "SELECT id, text, created_at FROM notes ORDER BY priority, id"
         ).fetchall()
     return [{"id": r[0], "text": r[1], "created_at": r[2].isoformat()} for r in rows]
