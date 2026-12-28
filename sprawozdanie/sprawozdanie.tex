@@ -1,0 +1,307 @@
+% Sprawozdanie – DevOps, Laboratorium 9 (Metodyki wdrażania). Kompilacja: pdflatex x2
+\documentclass[11pt,a4paper]{article}
+\usepackage{../../tools/latex/devops-raport}
+
+\labnum{9}
+\labtopic{Metodyki wdrażania usług\\[4pt] na serwery docelowe}
+\labdate{28 grudnia 2026}
+\labrepo{https://github.com/K0L9/devops-lab09-metodyki}{github.com/K0L9/devops-lab09-metodyki}
+
+\lstdefinelanguage{ansible}{morekeywords={hosts,serial,any_errors_fatal,tasks,name,block,rescue,include_tasks,vars,when,loop,until,retries,delay,state,src,dest},
+  sensitive=true, morecomment=[l]{\#}, morestring=[b]"}
+
+\begin{document}
+\maketitlepage
+
+\section{Cel ćwiczenia}
+Celem ćwiczenia było wdrożenie tej samej aplikacji trzema sposobami (ręcznie, przez Ansible i w kontenerach) oraz
+sprawdzenie w praktyce strategii Rolling Update, Blue-Green i Canary. Każdą aktualizację wykonałem pod ciągłym ruchem
+i zmierzyłem liczbę błędów, więc porównanie na końcu opiera się na wynikach, a nie tylko na teorii.
+
+\section{Środowisko}
+\begin{table}[H]\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Element} & \textbf{Wersja / wartość} \\
+\midrule
+System operacyjny & Windows 11 Pro (10.0.26300), WSL2 Ubuntu 24.04 \\
+Serwery docelowe & 7 kontenerów Ubuntu 24.04 z systemd i SSH, jak w Lab8 \\
+Automatyzacja & ansible-core 2.21.7 \\
+Kontenery & Docker Desktop 27.2.0, Docker Compose 2.29.2 \\
+Aplikacja & Python 3.12, Flask 3.1, gunicorn 23, PostgreSQL 16 \\
+Rozdział ruchu i monitoring & nginx, Prometheus 3.1.0 \\
+\midrule
+Repozytorium & \repolink \\
+\bottomrule
+\end{tabular}
+\caption{Środowisko pracy}
+\end{table}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Serwer} & \textbf{Adres} & \textbf{Rola} \\
+\midrule
+\texttt{manual1} & 10.88.9.5 & wdrożenie ręczne \\
+\texttt{dev1}, \texttt{test1} & 10.88.9.31, .32 & środowiska DEV i TEST (Ansible) \\
+\texttt{web1}, \texttt{web2}, \texttt{web3} & 10.88.9.11--.13 & PROD (Ansible) \\
+\texttt{lb1} & 10.88.9.10 & load balancer nginx dla PROD \\
+\texttt{lab09-db} & 10.88.9.20 & PostgreSQL, osobna baza dla każdego środowiska \\
+\bottomrule
+\end{tabular}
+\caption{Serwery docelowe}
+\end{table}
+
+\paragraph{Wersje aplikacji.} Każde wydanie to tag w git, z którego powstaje zarówno paczka \texttt{tar.gz}, jak i obraz
+Dockera. Do testów awarii przygotowałem dwie wersje z typowymi błędami:
+\begin{itemize}
+  \item \textbf{1.0.0} i \textbf{1.1.0} działają poprawnie;
+  \item \textbf{1.2.0}: zapytanie używa kolumny, której nie ma w bazie (zapomniana migracja). \texttt{/health} działa,
+        ale \texttt{/api/notes} zwraca błąd 500. Testy jednostkowe tego nie wykrywają, bo baza jest w nich podmieniona;
+  \item \textbf{1.3.0}: brakuje zależności w \texttt{requirements.txt}, więc aplikacja w ogóle nie startuje.
+\end{itemize}
+
+\shot[0.9]{lab09_01_serwery.png}{Serwery docelowe, paczki wydań i wersje aplikacji jako tagi git}
+
+\paragraph{Pomiar.} Skrypt \texttt{scripts/traffic.py} udaje 200 użytkowników i wysyła około 50 żądań na sekundę przez całe
+wdrożenie oraz 3 s przed nim i po nim. Aplikacja dodaje do odpowiedzi nagłówek z wersją, więc wiadomo, która wersja
+obsłużyła każde żądanie i ilu użytkowników zobaczyło błąd.
+
+\section{Realizacja}
+
+\subsection{Wdrożenie ręczne (punkt 1)}
+
+\paragraph{1a. Przygotowanie serwera.} Na serwerze \texttt{manual1} zainstalowałem Pythona z \texttt{venv}
+(\texttt{apt-get install python3-venv curl}) i utworzyłem użytkownika systemowego \texttt{notes} bez powłoki logowania
+oraz katalog aplikacji.
+
+\paragraph{1b. Kopiowanie plików.} Paczkę i definicję usługi skopiowałem przez \texttt{scp}, a zależności
+zainstalowałem w środowisku wirtualnym.
+
+\shot[0.9]{lab09_02_reczne_pliki.png}{Przygotowanie serwera, kopiowanie paczki i instalacja zależności}
+
+\paragraph{1c. Usługa systemd.} Plik \texttt{notes-app.service} uruchamia aplikację przez \texttt{gunicorn},
+wznawia ją po awarii (\texttt{Restart=on-failure}), a \texttt{systemctl enable} włącza start razem z systemem.
+Hasło do bazy jest w pliku \texttt{/etc/notes-app.env} z prawami 0640.
+
+\paragraph{1d. Weryfikacja.} Usługa jest aktywna, a \texttt{/health} potwierdza połączenie z bazą.
+
+\shot[0.9]{lab09_03_reczne_systemd.png}{Uruchomienie usługi systemd i sprawdzenie działania}
+
+\paragraph{Aktualizacja ręczna.} Dla porównania zaktualizowałem serwer do 1.1.0 najprostszą drogą: zatrzymanie, podmiana
+plików, uruchomienie. Usługa była niedostępna przez około 1 s i \textbf{55 żądań zakończyło się błędem}. Przerwa jest krótka
+tylko dlatego, że zależności się nie zmieniły, a kroki zebrałem w skrypt. Przy wpisywaniu ich po kolei byłaby dłuższa.
+
+\shot[0.9]{lab09_04_reczne_aktualizacja.png}{Aktualizacja ręczna pod ruchem: przerwa w działaniu i 55 błędów}
+
+\subsection{Wdrożenie automatyczne -- Ansible (punkt 2)}
+
+\paragraph{2a. Wybór narzędzia.} Wybrałem Ansible, bo nie wymaga agenta na serwerach i znam go z Lab8. Puppet i Chef
+działają zwykle w modelu z agentem, który sam pobiera konfigurację. Ma to sens przy dużej liczbie serwerów, tutaj
+byłoby zbędnym narzutem.
+
+\paragraph{2b. Playbooki.} \texttt{setup.yml} przygotowuje serwery, \texttt{deploy.yml} wdraża wskazaną wersję, a
+\texttt{rollback.yml} wraca do wcześniejszej. W porównaniu z Lab8 zmieniłem układ katalogów: każda wersja ma własny katalog
+z własnym \texttt{venv}, a działającą wskazuje symlink:
+\begin{lstlisting}
+/opt/notes-app/releases/1.0.0/   (app, venv, VERSION)
+/opt/notes-app/releases/1.1.0/
+/opt/notes-app/current -> releases/1.1.0
+\end{lstlisting}
+Nowa wersja przygotowuje się więc obok działającej, a powrót do starej to tylko zmiana symlinku i restart.
+
+\shot[0.85]{lab09_05_ansible_struktura.png}{Pliki Ansible, serwery PROD i różnice konfiguracji między DEV a PROD}
+
+\paragraph{2c. Uruchomienie i weryfikacja.} Playbook sam testuje każdy serwer po wdrożeniu: \texttt{/health} i
+\texttt{/api/notes} muszą zwrócić 200, inaczej wdrożenie jest uznane za nieudane.
+
+\paragraph{2d. Aktualizacja.} Aktualizacja to ta sama komenda z innym numerem wersji:
+\begin{lstlisting}[language=bash]
+ansible-playbook -i ansible/inventories/prod ansible/deploy.yml -e version=1.1.0
+\end{lstlisting}
+Na PROD przebiega ona jako Rolling Update, co opisuje punkt 4b.
+
+\subsection{Wdrożenie kontenerowe (punkt 3)}
+
+\paragraph{3a--b. Dockerfile i obraz.} Obraz jest dwuetapowy: pierwszy etap instaluje zależności, drugi zawiera tylko
+gotowe \texttt{venv} i kod, a aplikacja działa jako zwykły użytkownik. Obraz buduję z taga git, a nie z katalogu
+roboczego, więc zawsze odpowiada konkretnemu wydaniu. \texttt{HEALTHCHECK} informuje Dockera, czy aplikacja działa.
+
+\shot[0.9]{lab09_10_docker_obraz.png}{Budowa obrazu z taga \texttt{v1.1.0} i obrazy wszystkich wersji}
+
+\paragraph{3c. docker-compose.} Plik definiuje dwa środowiska aplikacji (\texttt{app-blue}, \texttt{app-green}), bramę
+nginx, bazę z wolumenem i Prometheusa. Na co dzień działa jeden kolor, drugi uruchamia się przy wdrożeniu.
+
+\paragraph{3d. Test działania.} Aplikacja odpowiada przez bramę, łączy się z bazą i zapisuje dane.
+
+\shot[0.9]{lab09_11_compose.png}{Uruchomione kontenery, \texttt{/health} i zapis notatki}
+
+\subsection{Zaawansowane metodyki (punkt 4)}
+
+\subsubsection*{4a. Blue-Green Deployment}
+Dwa pełne środowiska działają obok siebie, a brama kieruje cały ruch do jednego z nich. Skrypt
+\texttt{release.py bluegreen} uruchamia nową wersję w nieużywanym kolorze, czeka na healthcheck i przełącza nginx
+przez \texttt{reload}, który nie zrywa połączeń. Potem przez 16 s obserwuje błędy w Prometheusie.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{lab09_12a_blue.png}\hfill
+\includegraphics[width=0.49\linewidth]{lab09_12b_green.png}
+\caption{Ten sam adres przed przełączeniem (blue, 1.0.0) i po nim (green, 1.1.0)}
+\end{figure}
+
+\shot[0.9]{lab09_12_bluegreen.png}{Blue-Green: 0 błędów, wszyscy użytkownicy przechodzą na 1.1.0 w jednej chwili}
+
+Stary kolor działa dalej, więc powrót to tylko ponowne przełączenie ruchu. Zajął 2,8 s i nie spowodował błędów.
+
+\shot[0.9]{lab09_13_bluegreen_rollback.png}{Ręczny rollback do 1.0.0 w 2,8 s, bez błędów}
+
+\subsubsection*{4b. Rolling Update}
+Serwery PROD aktualizują się po jednym (\texttt{serial: 1}). Playbook wyłącza serwer z load balancera, przełącza wersję,
+testuje ją i dopiero wtedy przywraca serwer do ruchu:
+\begin{lstlisting}[language=ansible,caption={\texttt{ansible/deploy.yml} (fragment, skrócony)}]
+- name: Rolling update – po jednym serwerze
+  hosts: web
+  serial: 1
+  any_errors_fatal: true      # błąd zatrzymuje wdrożenie na następnych serwerach
+  tasks:
+    - block:
+        - include_tasks: tasks/lb.yml         # wyłącz serwer z ruchu
+        - include_tasks: tasks/activate.yml   # symlink, restart, test
+        - include_tasks: tasks/lb.yml         # przywróć do ruchu
+      rescue:
+        - include_tasks: tasks/activate.yml   # ROLLBACK do poprzedniej wersji
+\end{lstlisting}
+
+\shot[0.9]{lab09_06_rolling.png}{Rolling Update na trzech serwerach: 0 błędów, przez 12 s działają obie wersje}
+
+Przez 12 s część użytkowników dostawała wersję 1.0.0, a część 1.1.0, nawet ta sama osoba na zmianę. Obie wersje muszą
+więc być ze sobą zgodne, zwłaszcza jeśli chodzi o strukturę bazy.
+
+\subsubsection*{4c. Canary Release}
+Nową wersję dostaje najpierw mała grupa użytkowników. Brama wybiera wersję na podstawie skrótu identyfikatora użytkownika:
+\begin{lstlisting}[caption={Podział ruchu w nginx na etapie 10\%}]
+split_clients "$user_key" $color {
+    10% green;
+    * blue;
+}
+\end{lstlisting}
+Dzięki temu ta sama osoba stale widzi tę samą wersję. Skrypt przechodzi przez etapy 10\%, 50\% i 100\%. Na każdym
+przez 16 s sprawdza w Prometheusie odsetek błędów 5xx nowej wersji i przy ponad 5\% wycofuje zmianę. Brak ruchu też
+przerywa wdrożenie, bo nie ma wtedy podstaw do oceny.
+
+\shot[0.9]{lab09_14_canary.png}{Canary: 10\% $\to$ 50\% $\to$ 100\% użytkowników, 0 błędów}
+
+\subsubsection*{4d. Porównanie metod}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{p{4.6cm}rrrr}
+\toprule
+\textbf{Wynik pomiaru} & \textbf{Ręcznie} & \textbf{Rolling} & \textbf{Blue-Green} & \textbf{Canary} \\
+\midrule
+\multicolumn{5}{l}{\textit{Poprawna wersja 1.0.0 $\to$ 1.1.0}} \\
+Czas wdrożenia & 1,5 s & 48,1 s & 26,0 s & 37,1 s \\
+Błędne żądania & 55 & 0 & 0 & 0 \\
+Dwie wersje naraz & 0 s & 12,0 s & 0,5 s & 35,0 s \\
+\midrule
+\multicolumn{5}{l}{\textit{Wadliwa wersja 1.2.0}} \\
+Błędne żądania & -- & 0 & 251 & 36 \\
+Użytkownicy z błędem (z 200) & -- & 0 & 200 & 30 \\
+\midrule
+Powrót do starej wersji & -- & 24,3 s & 2,8 s & ok. 1 s \\
+\bottomrule
+\end{tabular}
+\caption{Wyniki pomiarów pod ruchem ok. 50 żądań/s (pojedyncze przebiegi)}
+\end{table}
+
+Wyniki dla wersji 1.2.0 wymagają komentarza. Rolling Update nie dał błędów, bo playbook testuje także
+\texttt{/api/notes}, zanim serwer wróci do ruchu. W Blue-Green i Canary przed przełączeniem sprawdzany jest tylko
+\texttt{/health}. Zostawiłem tak celowo, żeby pokazać błąd, którego testy przed wdrożeniem nie wykryły. Wtedy o skali szkód
+decyduje strategia: w Blue-Green problem zobaczyli wszyscy, w Canary 15\% użytkowników (z 10\% założonych, bo podział
+według skrótu jest przybliżony przy małej grupie).
+
+Czasy zależą od przyjętych okresów obserwacji. W przebiegu Canary wersja 1.1.0 była już uruchomiona po wcześniejszym
+teście, więc nie doliczył się start kontenera (ok. 9 s). Rollback Canary to czas samego przełączenia ruchu.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{p{2.6cm}p{3.7cm}p{3.7cm}p{3.7cm}}
+\toprule
+ & \textbf{Rolling Update} & \textbf{Blue-Green} & \textbf{Canary} \\
+\midrule
+Ryzyko & średnie: błąd obejmuje kolejne serwery, jeśli testy go nie wykryją & wysokie w chwili przełączenia: od razu 100\% użytkowników & najniższe: błąd widzi mała grupa \\
+Bezpieczeństwo & test każdego serwera przed powrotem do ruchu & pełny test nowego środowiska przed przełączeniem, szybki powrót & decyzja na podstawie prawdziwego ruchu \\
+Koszt zasobów & brak dodatkowych serwerów, ale chwilowo o jeden mniej & podwójne środowisko & dodatkowe instancje nowej wersji \\
+Złożoność & mała & średnia & największa: podział ruchu i metryki \\
+Zgodność wersji & wymagana & prawie nieistotna dla ruchu, istotna dla wspólnej bazy & wymagana, i to najdłużej \\
+Kiedy stosować & częste, małe zmiany & potrzebny natychmiastowy powrót & duże lub ryzykowne zmiany przy dużym ruchu \\
+\bottomrule
+\end{tabular}
+\caption{Porównanie strategii pod kątem bezpieczeństwa i ryzyka}
+\end{table}
+
+\subsection{Zadania dodatkowe (punkt 5)}
+
+\paragraph{5a. Monitoring.} Prometheus co 2 s odczytuje metryki obu kolorów. Ten sam pomiar służy ludziom (wykresy, alerty)
+i skryptowi wdrożeniowemu (decyzja o rollbacku). Na wykresie widać etapy Canary, w których ruch przechodzi z blue na
+green, a potem dwie próby wdrożenia wersji 1.2.0: małą serię błędów 500 w Canary i dużą w Blue-Green.
+
+\shot[0.9]{lab09_17_prometheus.png}{Żądania na sekundę według koloru i kodu odpowiedzi podczas Canary oraz dwóch wycofanych wdrożeń. Barwy linii nadaje Prometheus: zielona to środowisko blue, oliwkowa to green, fioletowa to błędy 500 w blue}
+
+Zdefiniowałem dwa alerty: brak odpowiedzi aplikacji i ponad 5\% błędów 5xx. Pierwszy sprawdziłem, zamrażając kontener
+(\texttt{docker pause}).
+
+\shot[0.85]{lab09_18_alert.png}{Alert \texttt{AplikacjaNieOdpowiada} w stanie FIRING po zamrożeniu kontenera}
+
+\paragraph{5b. Automatyczny rollback.} Każda strategia sama wycofuje wadliwą wersję. W \textbf{Rolling Update} test na
+\texttt{web1} się nie powiódł, blok \texttt{rescue} przywrócił 1.1.0, a \texttt{web2} i \texttt{web3} nie zostały ruszone.
+
+\shot[0.88]{lab09_07_rolling_rollback.png}{Rolling Update z wadliwą wersją 1.2.0: rollback na \texttt{web1}, 0 błędów u użytkowników}
+
+W \textbf{Canary} błędy wykrył Prometheus około 4 s po skierowaniu tam pierwszych użytkowników.
+
+\shot[0.9]{lab09_15_canary_awaria.png}{Canary z wersją 1.2.0: rollback na etapie 10\%, błąd zobaczyło 30 użytkowników}
+
+W \textbf{Blue-Green} rollback zadziałał równie szybko, ale błąd zdążyli zobaczyć wszyscy. Wersja 1.3.0, która nie startuje,
+nie przeszła healthchecku i nie dostała żadnego ruchu.
+
+\shot[0.9]{lab09_16_bluegreen_awaria.png}{Blue-Green z wersją 1.2.0 (rollback po przełączeniu) i 1.3.0 (przerwane przed przełączeniem)}
+
+Jeśli problem wyjdzie na jaw później, do wcześniejszego wydania można wrócić ręcznie, również po jednym serwerze:
+
+\shot[0.9]{lab09_08_rollback_ansible.png}{Ręczny rollback PROD przez \texttt{rollback.yml}: 24,3 s, 0 błędów}
+
+\paragraph{5c. Środowiska DEV/TEST/PROD.} Każde środowisko ma własne inventory, zmienne i bazę danych, a playbook jest
+wspólny. Skrypt \texttt{promote.sh} wdraża tę samą paczkę kolejno na DEV, TEST i, po potwierdzeniu, na PROD. Błąd
+zatrzymuje promocję: wersja 1.3.0 nie wyszła poza DEV.
+
+\shot[0.9]{lab09_09_promocja.png}{Promocja wersji 1.1.0 przez wszystkie środowiska oraz wersja 1.3.0 zatrzymana na DEV}
+
+\shot[0.55]{lab09_19_github.png}{Repozytorium projektu na GitHub}
+
+\section{Napotkane problemy i rozwiązania}
+\begin{itemize}
+  \item \textbf{Moduł \texttt{pip} w Ansible zgłaszał brak biblioteki \texttt{packaging}.} Jest potrzebna na serwerze
+        docelowym. W Lab8 instalowała się przy okazji z \texttt{python3-pip}, tu dodałem pakiet \texttt{python3-packaging}
+        do \texttt{setup.yml}.
+  \item \textbf{Rollback Blue-Green trwał 9,9 s zamiast chwili.} Opcja \texttt{-{}-no-deps} zmieniała konfigurację widzianą
+        przez Compose, więc działający kontener był tworzony od nowa. Po jej usunięciu powrót trwa 2,8 s.
+  \item \textbf{Wadliwa wersja jako cel rollbacku.} Po nieudanym wdrożeniu skrypt pamiętał ją jako „poprzednią”,
+        więc ręczny rollback mógłby ją przywrócić. Teraz jest usuwana ze stanu.
+  \item \textbf{Liczniki Prometheusa przy wielu procesach.} Każdy proces \texttt{gunicorn} ma własne liczniki, więc odczyty
+        by skakały. Aplikacja działa w jednym procesie z ośmioma wątkami.
+\end{itemize}
+
+\section{Wnioski}
+\begin{itemize}
+  \item Wdrożenie ręczne pozwala zrozumieć każdy krok, ale jest niepowtarzalne i powoduje przerwę. Nadaje się do nauki
+        i jednorazowych instalacji.
+  \item Ansible dobrze sprawdza się na zwykłych serwerach: powtarzalne wdrożenia, historia wydań i jedna procedura
+        dla wszystkich środowisk. Najłatwiej je też utrzymać, bo do obsługi wystarczą dwie komendy.
+  \item Kontenery dają największą zgodność między środowiskami i najszybszy powrót, bo obie wersje mogą działać obok siebie.
+  \item Pod względem stabilności wszystkie trzy strategie przeszły poprawną aktualizację bez ani jednego błędu. Różnią się
+        dopiero wtedy, gdy wersja jest wadliwa.
+  \item Samo \texttt{/health} nie wystarcza. Wersja 1.2.0 zaliczyła testy jednostkowe i healthcheck, a mimo to nie działała.
+        Najwięcej dają testy rzeczywistych funkcji przed włączeniem ruchu i obserwacja metryk po nim.
+  \item Żadna strategia nie cofa zmian w bazie danych. Migracje muszą być zgodne z poprzednią wersją aplikacji,
+        inaczej rollback kodu nie pomoże.
+\end{itemize}
+\end{document}
