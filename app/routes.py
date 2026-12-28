@@ -69,6 +69,12 @@ def get_notes():
     return jsonify(db.list_notes())
 
 
+@bp.get("/api/notes/count")
+def get_notes_count():
+    """Nowość w 1.1.0: liczba notatek."""
+    return jsonify({"count": db.count_notes()})
+
+
 @bp.post("/api/notes")
 def create_note():
     data = request.get_json(silent=True) or {}

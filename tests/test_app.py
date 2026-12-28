@@ -53,3 +53,8 @@ def test_index_page_contains_version(client):
     resp = client.get("/")
     assert resp.status_code == 200
     assert "wersja" in resp.get_data(as_text=True)
+
+
+def test_notes_count(client, monkeypatch):
+    monkeypatch.setattr(db, "count_notes", lambda: 7)
+    assert client.get("/api/notes/count").get_json() == {"count": 7}

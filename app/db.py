@@ -72,6 +72,11 @@ def add_note(text: str) -> dict:
     return {"id": row[0], "text": row[1], "created_at": row[2].isoformat()}
 
 
+def count_notes() -> int:
+    with get_connection() as conn:
+        return conn.execute("SELECT count(*) FROM notes").fetchone()[0]
+
+
 def list_notes() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
