@@ -1,4 +1,4 @@
-% Sprawozdanie – DevOps, Laboratorium 9 (Metodyki wdrażania). Kompilacja: pdflatex x2
+% Sprawozdanie - DevOps, Laboratorium 9 (Metodyki wdrażania). Kompilacja: pdflatex x2
 \documentclass[11pt,a4paper]{article}
 \usepackage{../../tools/latex/devops-raport}
 
@@ -44,7 +44,7 @@ Repozytorium & \repolink \\
 \midrule
 \texttt{manual1} & 10.88.9.5 & wdrożenie ręczne \\
 \texttt{dev1}, \texttt{test1} & 10.88.9.31, .32 & środowiska DEV i TEST (Ansible) \\
-\texttt{web1}, \texttt{web2}, \texttt{web3} & 10.88.9.11--.13 & PROD (Ansible) \\
+\texttt{web1}, \texttt{web2}, \texttt{web3} & 10.88.9.11-.13 & PROD (Ansible) \\
 \texttt{lb1} & 10.88.9.10 & load balancer nginx dla PROD \\
 \texttt{lab09-db} & 10.88.9.20 & PostgreSQL, osobna baza dla każdego środowiska \\
 \bottomrule
@@ -94,7 +94,7 @@ tylko dlatego, że zależności się nie zmieniły, a kroki zebrałem w skrypt. 
 
 \shot[0.9]{lab09_04_reczne_aktualizacja.png}{Aktualizacja ręczna pod ruchem: przerwa w działaniu i 55 błędów}
 
-\subsection{Wdrożenie automatyczne -- Ansible (punkt 2)}
+\subsection{Wdrożenie automatyczne - Ansible (punkt 2)}
 
 \paragraph{2a. Wybór narzędzia.} Wybrałem Ansible, bo nie wymaga agenta na serwerach i znam go z Lab8. Puppet i Chef
 działają zwykle w modelu z agentem, który sam pobiera konfigurację. Ma to sens przy dużej liczbie serwerów, tutaj
@@ -123,7 +123,7 @@ Na PROD przebiega ona jako Rolling Update, co opisuje punkt 4b.
 
 \subsection{Wdrożenie kontenerowe (punkt 3)}
 
-\paragraph{3a--b. Dockerfile i obraz.} Obraz jest dwuetapowy: pierwszy etap instaluje zależności, drugi zawiera tylko
+\paragraph{3a-b. Dockerfile i obraz.} Obraz jest dwuetapowy: pierwszy etap instaluje zależności, drugi zawiera tylko
 gotowe \texttt{venv} i kod, a aplikacja działa jako zwykły użytkownik. Obraz buduję z taga git, a nie z katalogu
 roboczego, więc zawsze odpowiada konkretnemu wydaniu. \texttt{HEALTHCHECK} informuje Dockera, czy aplikacja działa.
 
@@ -159,7 +159,7 @@ Stary kolor działa dalej, więc powrót to tylko ponowne przełączenie ruchu. 
 Serwery PROD aktualizują się po jednym (\texttt{serial: 1}). Playbook wyłącza serwer z load balancera, przełącza wersję,
 testuje ją i dopiero wtedy przywraca serwer do ruchu:
 \begin{lstlisting}[language=ansible,caption={\texttt{ansible/deploy.yml} (fragment, skrócony)}]
-- name: Rolling update – po jednym serwerze
+- name: Rolling update - po jednym serwerze
   hosts: web
   serial: 1
   any_errors_fatal: true      # błąd zatrzymuje wdrożenie na następnych serwerach
@@ -198,16 +198,16 @@ przerywa wdrożenie, bo nie ma wtedy podstaw do oceny.
 \toprule
 \textbf{Wynik pomiaru} & \textbf{Ręcznie} & \textbf{Rolling} & \textbf{Blue-Green} & \textbf{Canary} \\
 \midrule
-\multicolumn{5}{l}{\textit{Poprawna wersja 1.0.0 $\to$ 1.1.0}} \\
+\multicolumn{5}{l}{Poprawna wersja 1.0.0 $\to$ 1.1.0} \\
 Czas wdrożenia & 1,5 s & 48,1 s & 26,0 s & 37,1 s \\
 Błędne żądania & 55 & 0 & 0 & 0 \\
 Dwie wersje naraz & 0 s & 12,0 s & 0,5 s & 35,0 s \\
 \midrule
-\multicolumn{5}{l}{\textit{Wadliwa wersja 1.2.0}} \\
-Błędne żądania & -- & 0 & 251 & 36 \\
-Użytkownicy z błędem (z 200) & -- & 0 & 200 & 30 \\
+\multicolumn{5}{l}{Wadliwa wersja 1.2.0} \\
+Błędne żądania & - & 0 & 251 & 36 \\
+Użytkownicy z błędem (z 200) & - & 0 & 200 & 30 \\
 \midrule
-Powrót do starej wersji & -- & 24,3 s & 2,8 s & ok. 1 s \\
+Powrót do starej wersji & - & 24,3 s & 2,8 s & ok. 1 s \\
 \bottomrule
 \end{tabular}
 \caption{Wyniki pomiarów pod ruchem ok. 50 żądań/s (pojedyncze przebiegi)}
